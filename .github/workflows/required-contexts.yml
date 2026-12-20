@@ -31,6 +31,10 @@ jobs:
   required-contexts:
     runs-on: ubuntu-latest
     steps:
+      # First, so it records every `gh` call below. No committed test: it would need a
+      # runner's artifact service and a live token. The action's own suite covers it, and
+      # running its released entry points as this job, on a development host, proved it here.
+      - uses: nickderobertis/onevcs/actions/github-usage@v0.76.1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
