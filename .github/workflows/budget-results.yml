@@ -1,0 +1,39 @@
+# The base side of budget history. ci.yml runs on pull requests alone, so on a
+# push to main its collect-only `budget-results` job runs here, alone: it needs
+# no other job, because a push's figures are the merged pull request's, which
+# the action reads from that pull request's run. It runs no budget command and
+# fails on no budget, so it is never a required check.
+name: Budget results
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One group per pushed commit, so no later push cancels or replaces this one's
+# run and every base commit keeps its place in the history.
+concurrency:
+  group: budget-results-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  budget-results:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    concurrency:
+      group: budget-results-job-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      # Full history: onevcs proves the merged pull request's ancestry from it.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: nickderobertis/onebudgetspec-github-action@v0.5.0
+        with:
+          token: ${{ github.token }}
+          collect-only: true

@@ -305,6 +305,7 @@ describe("the contexts ci.yml emits", () => {
   it("names one context per job, and one per leg of a matrix job", () => {
     const expected = Object.entries(workflow.jobs).flatMap(([job, definition]) => {
       if (definition.env?.REQUIRED_CONTEXT === "false") return [];
+      if (job === "budget-results") return [];
       const matrix = definition.strategy?.matrix;
       if (!matrix) return [definition.name ?? job];
       return Object.values(matrix)[0].map((leg) => `${job} (${leg})`);
@@ -322,6 +323,30 @@ describe("the contexts ci.yml emits", () => {
     const recorded = new Set(recordedProtection().required_status_checks.contexts);
     assert.ok(!recorded.has("sdk-install (ubuntu-latest)"));
     assert.ok(!recorded.has("sdk-install (macos-latest)"));
+  });
+
+  it("leaves out the collect-only budget job alone, and only while it collects", () => {
+    // `budget-results` runs no budget command and fails on no budget, so no merge
+    // may wait for it; anything more in that job makes it a context again.
+    assert.ok(workflow.jobs["budget-results"], "ci.yml has no budget-results job");
+    assert.ok(!CONTEXTS.includes("budget-results"));
+    const collector = "          collect-only: true\n";
+    for (const [what, mutate] of [
+      ["it no longer collects only", (text) => text.replace(collector, "")],
+      ["it runs a command too", (text) => `${text.trimEnd()}\n      - run: just budgets-host\n`],
+    ]) {
+      const { path, directory } = workflowWith(mutate);
+      try {
+        const result = requiredContexts(["--list", "--workflow", path]);
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(
+          result.stdout.trim().split("\n").includes("budget-results"),
+          `budget-results left the required set when ${what}`,
+        );
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
   });
 
   it("refuses a matrix job whose skip is at job level, naming it", () => {
@@ -410,7 +435,7 @@ describe("the contexts ci.yml emits", () => {
         ),
       (text) => text.slice(0, text.indexOf("\n  sdk-install-macos:")),
 
-      (text) => text.replace("    if: always()", "    if: success()"),
+      (text) => text.replace(/^ {4}if: always\(\)$/m, "    if: success()"),
       (text) =>
         text.replace(
           'run: node .github/macos-result.mjs "$REQUIRED" "$CHANGES" "$GATE" "$PROOF"',

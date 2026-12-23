@@ -198,6 +198,15 @@ you:
   and `required-contexts.yml` run only on a push to `main`, so neither can be
   required. `notignored` is deliberately not: it is the review artifact naming
   the suppressions a PR adds, and a fork's read-only token cannot post it.
+- **Budget results are collected, never required.** Each budget command CI runs
+  saves its report into `budget-reports/`, and `gate` uploads them as
+  `budget-check-results-gate` even after a failure. `ci.yml`'s collect-only
+  `budget-results` job and `budget-results.yml` (on every push to `main`) turn
+  them into the comment and the history; they run no budget command, so
+  `required-contexts.mjs` admits that job's exact shape as not required.
+  `.github/budget-results.json` lists every budgets file's target, report and
+  job, or why CI does not measure it; a new budgets file fails
+  `github-workflows:test` until it is listed there.
 - **The broader tier runs on the release PR.** release-plz batches merges
   behind a release PR, so the commit that ships is that PR's, and it is the
   one CI sweeps whole (`just check` over every project), once — nothing

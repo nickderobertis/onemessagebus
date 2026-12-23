@@ -14,7 +14,7 @@
       "inputs": ["default"]
     },
     "budgets-host": {
-      "command": "node node_modules/@onebudgetspec/cli/bin/onebudgetspec.js check pool-maintenance/budgets.yaml --label host"
+      "command": "node node_modules/@onebudgetspec/cli/bin/onebudgetspec.js check pool-maintenance/budgets.yaml --label host --save-results budget-reports/pool-maintenance.json"
     }
   }
 }

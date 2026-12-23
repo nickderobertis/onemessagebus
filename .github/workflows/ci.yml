@@ -114,6 +114,17 @@ jobs:
       # stale generated file; fail rather than let it drift.
       - name: Committed generated files are up to date
         run: git diff --exit-code -- Cargo.lock package-lock.json
+      # Each budget command above saves its report into budget-reports/ whatever
+      # its verdict (.github/budget-results.json lists them), and the reports go
+      # up even when a check failed, so `budget-results` collects that run too.
+      - name: Upload the saved budget reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: budget-check-results-gate
+          path: budget-reports/
+          # A pull request that reaches no budget's project saves no report.
+          if-no-files-found: ignore
 
   # Windows artifact assertions; Mac assertions run sequentially in macos-proof.
   cross:
@@ -484,3 +495,32 @@ jobs:
           GATE: ${{ needs.gate.result }}
           PROOF: ${{ needs.macos-proof.result }}
         run: node .github/macos-result.mjs "$REQUIRED" "$CHANGES" "$GATE" "$PROOF"
+
+  # Collects the budget reports `gate` saved, however it ended, into the
+  # comment and the `budget-results` artifact budget history reads. It runs no
+  # budget command and fails on no budget, so it is not a required context
+  # (scripts/required-contexts.mjs admits it by its collect-only shape); pushes
+  # to main collect from budget-results.yml, because this workflow runs on pull
+  # requests alone.
+  budget-results:
+    needs: [gate]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    # One comment writer per pull request: the host has no atomic comment create.
+    concurrency:
+      group: budget-results-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      # Full history: onevcs proves each saved base commit's ancestry from it.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: nickderobertis/onebudgetspec-github-action@v0.5.0
+        with:
+          token: ${{ github.token }}
+          collect-only: true
+          saved-results-artifacts: budget-check-results-*

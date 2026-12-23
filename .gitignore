@@ -6,6 +6,9 @@
 # Preserved command output (scripts/preserved-log.sh). Owner-only, truncated per
 # run, and never a source: it is the evidence a captured run leaves behind.
 /.logs
+# Each budget check's saved report, which CI uploads for the collect-only
+# budget-results job (.github/budget-results.json lists them).
+/budget-reports
 # Assembled by scripts/npm-build.mjs and maturin; the committed sources are
 # npm/onemessagebus-cli/ and pyproject.toml.
 /npm/dist
