@@ -1202,7 +1202,7 @@ test("unresolved reusable-call matrices fail explicitly rather than counting one
 // ci.yml job that run those targets, and the upload `budget-results` collects.
 const budgetsFileExcluded = /(^|\/)(fixture|fixtures|__fixtures__|testdata|conformance)\//;
 function budgetWiring() {
-  const tracked = execFileSync(
+  const files = execFileSync(
     "git",
     ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
     { cwd: root, encoding: "utf8" },
@@ -1210,7 +1210,7 @@ function budgetWiring() {
     .split("\0")
     .filter(Boolean);
   const budgetsFiles = Object.fromEntries(
-    tracked
+    files
       .filter((path) => /(^|\/)budgets\.yaml$/.test(path) && !budgetsFileExcluded.test(path))
       .map((path) => [
         path,
@@ -1218,7 +1218,7 @@ function budgetWiring() {
       ]),
   );
   const projects = Object.fromEntries(
-    tracked
+    files
       .filter((path) => /(^|\/)project\.json$/.test(path) && !path.startsWith("node_modules/"))
       .map((path) => JSON.parse(readFileSync(join(root, path), "utf8")))
       .map((project) => [project.name, project]),
