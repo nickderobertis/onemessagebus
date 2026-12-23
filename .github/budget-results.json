@@ -1,0 +1,21 @@
+{
+  "//": "One entry for every budgets file in this repository: the Nx target that measures it in CI, the report that target saves, the ci.yml job that uploads it as budget-check-results-<job> and the recipes through which that job runs it — or, in `notMeasured`, why CI does not measure it. ci.yml's collect-only budget-results job reads these uploads. .github/tests/policy.test.mjs holds this list to the budgets files, project.json targets, justfile recipes and workflows it names.",
+  "schemaVersion": 1,
+  "files": {
+    ".github/budgets.yaml": {
+      "budgets": ["onemessagebus-macos-jobs-per-run", "onemessagebus-macos-runs-per-change"],
+      "target": "github-workflows:budgets",
+      "report": "budget-reports/github-workflows.json",
+      "job": "gate",
+      "recipes": ["check-affected", "check"]
+    },
+    "pool-maintenance/budgets.yaml": {
+      "//": "Measured on the release pull request alone: the measurement builds the workspace twice, which no per-change tier pays for.",
+      "budgets": ["onemessagebus-pool-maintenance-seconds"],
+      "target": "pool-maintenance:budgets-host",
+      "report": "budget-reports/pool-maintenance.json",
+      "job": "gate",
+      "recipes": ["budgets-host"]
+    }
+  }
+}

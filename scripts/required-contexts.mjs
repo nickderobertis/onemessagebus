@@ -144,6 +144,24 @@ function matrixLegs(job, matrix) {
   return legs;
 }
 
+/// A job that only collects the budget reports other jobs saved: a checkout and
+/// the onebudgetspec action in `collect-only` form, nothing else. It runs no
+/// budget command and fails on no budget, so no merge may wait for it, and it
+/// is no context to require. The shape is held exactly, so a job that runs
+/// anything else cannot leave the required set by resembling one.
+const BUDGET_ACTION = "nickderobertis/onebudgetspec-github-action@";
+function collectsBudgetResultsOnly(job) {
+  const steps = job?.steps;
+  if (!Array.isArray(steps) || job.strategy !== undefined) return false;
+  const collects = (step) =>
+    String(step?.uses ?? "").startsWith(BUDGET_ACTION) && step.with?.["collect-only"] === true;
+  const checksOut = (step) => String(step?.uses ?? "").startsWith("actions/checkout@");
+  return (
+    steps.filter(collects).length === 1 &&
+    steps.every((step) => step?.run === undefined && (collects(step) || checksOut(step)))
+  );
+}
+
 /// Every context the workflow emits, in the workflow's own job order.
 ///
 /// A matrix job with a job-level `if` is refused outright. Skipped there it
@@ -170,6 +188,7 @@ function contextsEmittedBy(workflowText, where) {
   }
   const contexts = [];
   for (const [id, job] of Object.entries(jobs)) {
+    if (collectsBudgetResultsOnly(job)) continue;
     if (job?.env?.REQUIRED_CONTEXT === "false") {
       const carriers = Object.values(jobs).filter(
         (candidate) => Array.isArray(candidate.needs) && candidate.needs.includes(id),

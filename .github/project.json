@@ -38,7 +38,7 @@
       "//": "No typed sources: JavaScript syntax parsing runs in lint."
     },
     "budgets": {
-      "command": "node .github/check-budgets.mjs",
+      "command": "node .github/check-budgets.mjs --save-results budget-reports/github-workflows.json .github/budgets.yaml",
       "dependsOn": ["test"],
       "cache": false
     },

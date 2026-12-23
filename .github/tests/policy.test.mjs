@@ -14,6 +14,8 @@ import {
   triggered,
   screencompOutput,
   changesOutputs,
+  expression,
+  render,
 } from "../workflow-graph.mjs";
 import { mkdirSync } from "node:fs";
 import { parse, stringify } from "yaml";
@@ -911,10 +913,18 @@ test("budget checker enforces recorded measurements and measurement errors", () 
       if (outcome === "error") budget.command[5] += ".missing";
     }
     writeFileSync(fixture, stringify(document));
-    const result = spawnSync(process.execPath, [join(root, ".github/check-budgets.mjs"), fixture], {
-      cwd: root,
-      encoding: "utf8",
-    });
+    // The saved report is CI's evidence whatever the verdict, so a failed check
+    // still leaves one for budget-results to collect.
+    const saved = join(scratch, ".git", outcome, "report.json");
+    const result = spawnSync(
+      process.execPath,
+      [join(root, ".github/check-budgets.mjs"), "--save-results", saved, fixture],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.deepEqual(
+      JSON.parse(readFileSync(saved, "utf8")).results.map((budget) => budget.verdict),
+      document.budgets.map(() => outcome),
+    );
     assert.equal(
       result.status,
       outcome === "within" ? 0 : outcome === "over" ? 1 : 2,
@@ -925,6 +935,19 @@ test("budget checker enforces recorded measurements and measurement errors", () 
       outcome === "within" ? /within/ : outcome === "over" ? /over/ : /error/,
     );
   }
+});
+
+test("budget checker refuses a report path it cannot use", () => {
+  const result = spawnSync(
+    process.execPath,
+    [join(root, ".github/check-budgets.mjs"), "--save-results"],
+    {
+      cwd: root,
+      encoding: "utf8",
+    },
+  );
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--save-results needs a report path/);
 });
 
 test("actual README installation command selects the PR repository and exact head", () => {
@@ -1172,4 +1195,273 @@ test("unresolved reusable-call matrices fail explicitly rather than counting one
       ),
     /unsupported matrix on reusable workflow call/,
   );
+});
+
+// The committed list of where every budget's CI result comes from, held to what
+// it names: the budgets files, the Nx targets that measure them, the recipes and
+// ci.yml job that run those targets, and the upload `budget-results` collects.
+const budgetsFileExcluded = /(^|\/)(fixture|fixtures|__fixtures__|testdata|conformance)\//;
+function budgetWiring() {
+  const files = execFileSync(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+    { cwd: root, encoding: "utf8" },
+  )
+    .split("\0")
+    .filter(Boolean);
+  const budgetsFiles = Object.fromEntries(
+    files
+      .filter((path) => /(^|\/)budgets\.yaml$/.test(path) && !budgetsFileExcluded.test(path))
+      .map((path) => [
+        path,
+        parse(readFileSync(join(root, path), "utf8")).budgets.map((budget) => budget.id),
+      ]),
+  );
+  const projects = Object.fromEntries(
+    files
+      .filter((path) => /(^|\/)project\.json$/.test(path) && !path.startsWith("node_modules/"))
+      .map((path) => JSON.parse(readFileSync(join(root, path), "utf8")))
+      .map((project) => [project.name, project]),
+  );
+  return {
+    list: JSON.parse(readFileSync(join(root, ".github/budget-results.json"), "utf8")),
+    budgetsFiles,
+    projects,
+    targetDefaults: JSON.parse(readFileSync(join(root, "nx.json"), "utf8")).targetDefaults,
+    justfile: readFileSync(join(root, "justfile"), "utf8"),
+    workflows: workflows(),
+  };
+}
+const recipeBody = (justfile, recipe) => {
+  const lines = justfile.split("\n");
+  const start = lines.findIndex((line) => new RegExp(`^${recipe}( [^:]*)?:( |$)`).test(line));
+  if (start < 0) return undefined;
+  const end = lines.findIndex((line, at) => at > start && line !== "" && !/^\s/.test(line));
+  return lines.slice(start + 1, end < 0 ? undefined : end).join("\n");
+};
+const ranTargets = (body) =>
+  [...body.matchAll(/ -t((?: [\w-]+)+)/g)].flatMap((match) => match[1].trim().split(" "));
+const isAlways = (condition) => /^\s*(\$\{\{\s*)?always\(\)(\s*\}\})?\s*$/.test(condition ?? "");
+const BUDGET_ACTION = /^nickderobertis\/onebudgetspec-github-action@v\d+\.\d+\.\d+$/;
+const COLLECTOR_PERMISSIONS = { contents: "read", actions: "read", "pull-requests": "write" };
+const globMatches = (pattern, name) =>
+  new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`).test(name);
+
+function budgetWiringProblems({
+  list,
+  budgetsFiles,
+  projects,
+  targetDefaults,
+  justfile,
+  workflows,
+}) {
+  const problems = [];
+  for (const path of Object.keys(budgetsFiles))
+    if (!list.files[path]) problems.push(`${path} is not in .github/budget-results.json`);
+  const ci = workflows["ci.yml"];
+  for (const [path, entry] of Object.entries(list.files)) {
+    const ids = budgetsFiles[path];
+    if (!ids) {
+      problems.push(`${path} is listed but is no budgets file`);
+      continue;
+    }
+    for (const id of ids)
+      if (!entry.budgets?.includes(id)) problems.push(`${path}'s budget ${id} is not listed`);
+    for (const id of entry.budgets ?? [])
+      if (!ids.includes(id)) problems.push(`${path} holds no budget ${id}`);
+    if (entry.notMeasured !== undefined) {
+      if (typeof entry.notMeasured !== "string" || !entry.notMeasured.trim())
+        problems.push(`${path} is not measured but gives no reason`);
+      if (entry.target || entry.report || entry.job)
+        problems.push(`${path} is both measured and not measured`);
+      continue;
+    }
+    const [projectName, targetName] = String(entry.target).split(":");
+    const target = projects[projectName]?.targets?.[targetName];
+    if (!target) {
+      problems.push(`${path}'s target ${entry.target} does not exist`);
+      continue;
+    }
+    const argv = String(target.command ?? "").split(/\s+/);
+    const saves = argv.indexOf("--save-results");
+    if (saves < 0 || argv[saves + 1] !== entry.report)
+      problems.push(`${entry.target} does not save its report to ${entry.report}`);
+    if (!argv.includes(path)) problems.push(`${entry.target} does not check ${path}`);
+    const cached = target.cache ?? targetDefaults[targetName]?.cache ?? false;
+    if (cached && !(target.outputs ?? []).includes(`{workspaceRoot}/${entry.report}`))
+      problems.push(`${entry.target} is cached but its outputs do not name ${entry.report}`);
+    const steps = ci.jobs[entry.job]?.steps ?? [];
+    const runs = [];
+    for (const recipe of entry.recipes ?? []) {
+      const body = recipeBody(justfile, recipe);
+      if (!body || !ranTargets(body).includes(targetName))
+        problems.push(`just ${recipe} does not run the ${targetName} target`);
+      const at = steps.findIndex((step) => String(step.run ?? "").trim() === `just ${recipe}`);
+      if (at < 0) problems.push(`ci.yml job ${entry.job} does not run just ${recipe}`);
+      runs.push(at);
+    }
+    if (!runs.length) problems.push(`${path} names no recipe that measures it`);
+    const artifact = `budget-check-results-${entry.job}`;
+    const upload = steps.findIndex(
+      (step) =>
+        String(step.uses ?? "").startsWith("actions/upload-artifact@") &&
+        step.with?.name === artifact,
+    );
+    if (upload < 0) {
+      problems.push(`ci.yml job ${entry.job} does not upload ${artifact}`);
+      continue;
+    }
+    const step = steps[upload];
+    if (!isAlways(step.if)) problems.push(`${artifact} is not uploaded after a failure`);
+    if (runs.some((at) => at > upload))
+      problems.push(`${artifact} is uploaded before a budget command runs`);
+    const covered = String(step.with.path ?? "")
+      .split("\n")
+      .map((line) => line.trim());
+    if (!covered.some((prefix) => prefix && entry.report.startsWith(prefix.replace(/\/?$/, "/"))))
+      problems.push(`${artifact} does not hold ${entry.report}`);
+  }
+  return problems;
+}
+
+function collectorProblems(job, where) {
+  const problems = [];
+  if (JSON.stringify(job?.permissions) !== JSON.stringify(COLLECTOR_PERMISSIONS))
+    problems.push(
+      `${where} does not hold exactly contents: read, actions: read, pull-requests: write`,
+    );
+  const steps = job?.steps ?? [];
+  const actions = steps.filter((step) => BUDGET_ACTION.test(String(step.uses ?? "")));
+  if (actions.length !== 1 || actions[0].with?.["collect-only"] !== true)
+    problems.push(`${where} is not one collect-only onebudgetspec action`);
+  if (steps.some((step) => step.run !== undefined)) problems.push(`${where} runs a command`);
+  return { problems, action: actions[0] };
+}
+
+test("every budgets file's CI result is listed, saved and uploaded after a failure", () => {
+  const wiring = budgetWiring();
+  assert.deepEqual(budgetWiringProblems(wiring), []);
+  assert.deepEqual(Object.keys(wiring.list.files).sort(), Object.keys(wiring.budgetsFiles).sort());
+  const planted = [
+    [
+      "a budgets file the list misses",
+      (w) => (w.budgetsFiles["crates/new/budgets.yaml"] = ["new-budget"]),
+      "crates/new/budgets.yaml is not in .github/budget-results.json",
+    ],
+    [
+      "a budget the list misses",
+      (w) => w.budgetsFiles[".github/budgets.yaml"].push("onemessagebus-new-budget"),
+      ".github/budgets.yaml's budget onemessagebus-new-budget is not listed",
+    ],
+    [
+      "a command that no longer saves its report",
+      (w) =>
+        (w.projects["pool-maintenance"].targets["budgets-host"].command = w.projects[
+          "pool-maintenance"
+        ].targets["budgets-host"].command.replace(/ --save-results \S+/, "")),
+      "pool-maintenance:budgets-host does not save its report to budget-reports/pool-maintenance.json",
+    ],
+    [
+      "a cached target whose outputs miss its report",
+      (w) => (w.projects["github-workflows"].targets.budgets.cache = true),
+      "github-workflows:budgets is cached but its outputs do not name budget-reports/github-workflows.json",
+    ],
+    [
+      "a missing upload",
+      (w) =>
+        (w.workflows["ci.yml"].jobs.gate.steps = w.workflows["ci.yml"].jobs.gate.steps.filter(
+          (step) => step.with?.name !== "budget-check-results-gate",
+        )),
+      "ci.yml job gate does not upload budget-check-results-gate",
+    ],
+    [
+      "an upload skipped after a failure",
+      (w) =>
+        (w.workflows["ci.yml"].jobs.gate.steps.find(
+          (step) => step.with?.name === "budget-check-results-gate",
+        ).if = "success()"),
+      "budget-check-results-gate is not uploaded after a failure",
+    ],
+    [
+      "a measuring recipe the job no longer runs",
+      (w) =>
+        (w.workflows["ci.yml"].jobs.gate.steps = w.workflows["ci.yml"].jobs.gate.steps.filter(
+          (step) => step.run !== "just budgets-host",
+        )),
+      "ci.yml job gate does not run just budgets-host",
+    ],
+    [
+      "an unmeasured file with no reason",
+      (w) =>
+        (w.list.files["pool-maintenance/budgets.yaml"] = {
+          budgets: ["onemessagebus-pool-maintenance-seconds"],
+          notMeasured: " ",
+        }),
+      "pool-maintenance/budgets.yaml is not measured but gives no reason",
+    ],
+  ];
+  for (const [what, plant, problem] of planted) {
+    const mutated = budgetWiring();
+    plant(mutated);
+    assert.ok(budgetWiringProblems(mutated).includes(problem), `${what} went unnoticed`);
+  }
+  const unmeasured = budgetWiring();
+  unmeasured.list.files["pool-maintenance/budgets.yaml"] = {
+    budgets: ["onemessagebus-pool-maintenance-seconds"],
+    notMeasured: "a host-labelled timing no CI runner keeps steady",
+  };
+  assert.deepEqual(budgetWiringProblems(unmeasured), []);
+});
+
+test("budget-results collects every listed upload on pull requests and every push to main", () => {
+  const { list, workflows: all } = budgetWiring();
+  const ci = all["ci.yml"];
+  assert.deepEqual(Object.keys(ci.on), ["pull_request"], "ci.yml must stay pull-request only");
+  assert.equal(
+    ci.on.pull_request,
+    null,
+    "a filter would skip budget-results on some pull requests",
+  );
+  const job = ci.jobs["budget-results"];
+  const jobs = [...new Set(Object.values(list.files).flatMap((entry) => entry.job ?? []))];
+  for (const uploader of jobs) assert.ok(job.needs.includes(uploader), `needs ${uploader}`);
+  for (const result of ["success", "failure", "cancelled", "skipped"])
+    assert.ok(
+      expression(job.if, {
+        needs: Object.fromEntries(jobs.map((name) => [name, { result }])),
+      }).coerceString() === "true",
+      `budget-results does not run after gate ended ${result}`,
+    );
+  const { problems, action } = collectorProblems(job, "ci.yml budget-results");
+  assert.deepEqual(problems, []);
+  for (const uploader of jobs)
+    assert.ok(
+      globMatches(action.with["saved-results-artifacts"], `budget-check-results-${uploader}`),
+      `budget-results does not read budget-check-results-${uploader}`,
+    );
+  const required = spawnSync(process.execPath, ["scripts/required-contexts.mjs", "--list"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  assert.equal(required.status, 0, required.stderr);
+  assert.ok(!required.stdout.split("\n").includes("budget-results"), "budget-results is required");
+
+  const push = all["budget-results.yml"];
+  assert.deepEqual(push.on, { push: { branches: ["main"] } });
+  assert.deepEqual(Object.keys(push.jobs), ["budget-results"], "the push collector runs alone");
+  const collector = push.jobs["budget-results"];
+  assert.equal(collector.needs, undefined);
+  assert.equal(collector.if, undefined);
+  assert.deepEqual(collectorProblems(collector, "budget-results.yml").problems, []);
+  const groups = (sha) => {
+    const github = { sha, ref: "refs/heads/main", event_name: "push", event: {} };
+    return [push.concurrency, collector.concurrency].map((concurrency) => {
+      assert.equal(concurrency["cancel-in-progress"], false, "a later push would cancel this run");
+      return render(concurrency.group, { github });
+    });
+  };
+  const [first, second] = [groups("a".repeat(40)), groups("b".repeat(40))];
+  assert.notEqual(first[0], first[1], "the job would wait on its own workflow's group");
+  for (const at of [0, 1]) assert.notEqual(first[at], second[at], "two pushes share a group");
+  assert.deepEqual(groups("a".repeat(40)), first);
 });
