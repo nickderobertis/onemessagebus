@@ -1242,7 +1242,7 @@ const recipeBody = (justfile, recipe) => {
 const ranTargets = (body) =>
   [...body.matchAll(/ -t((?: [\w-]+)+)/g)].flatMap((match) => match[1].trim().split(" "));
 const isAlways = (condition) => /^\s*(\$\{\{\s*)?always\(\)(\s*\}\})?\s*$/.test(condition ?? "");
-const BUDGET_ACTION = /^nickderobertis\/onebudgetspec-github-action@v\d+\.\d+\.\d+$/;
+const BUDGET_ACTION = /^nickderobertis\/onebudgetspec-github-action@v1$/;
 const COLLECTOR_PERMISSIONS = { contents: "read", actions: "read", "pull-requests": "write" };
 const globMatches = (pattern, name) =>
   new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`).test(name);
@@ -1411,6 +1411,25 @@ test("every budgets file's CI result is listed, saved and uploaded after a failu
     notMeasured: "a host-labelled timing no CI runner keeps steady",
   };
   assert.deepEqual(budgetWiringProblems(unmeasured), []);
+});
+
+test("a budget collector names the action's moving v1 tag and no branch", () => {
+  const all = workflows();
+  for (const file of ["ci.yml", "budget-results.yml"]) {
+    const problemsAt = (ref) => {
+      const job = structuredClone(all[file].jobs["budget-results"]);
+      const step = job.steps.find((candidate) => candidate.with?.["collect-only"] === true);
+      step.uses = `nickderobertis/onebudgetspec-github-action@${ref}`;
+      return collectorProblems(job, file).problems;
+    };
+    assert.deepEqual(problemsAt("v1"), []);
+    for (const ref of ["main", "master", "v1-next", "release/v1", "v0.5.0"])
+      assert.deepEqual(
+        problemsAt(ref),
+        [`${file} is not one collect-only onebudgetspec action`],
+        `@${ref} was accepted`,
+      );
+  }
 });
 
 test("budget-results collects every listed upload on pull requests and every push to main", () => {
