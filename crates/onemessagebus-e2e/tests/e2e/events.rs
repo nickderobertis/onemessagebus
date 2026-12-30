@@ -644,6 +644,9 @@ fn events_emit_redacts_a_prefixed_token_wherever_it_begins() {
             format!("({token}), [{token}]. <{token}>"),
             format!(r#"{{"log":"one\n{token}\ntwo\t{token}\u000a{token}\\n{token}"}}"#),
             format!(r"\x0a{token} \012{token}"),
+            ["a", "b", "e", "f", "n", "r", "t", "v", "0"]
+                .map(|letter| format!(r"\{letter}{token}"))
+                .concat(),
             format!("git clone https://x:{token}@example.test/o/r.git now"),
             format!("GET https://example.test/a?t={token}&next=%2F%3D{token}&z=1"),
             format!("\u{1b}[32m{token}\u{1b}[0m"),
@@ -711,6 +714,11 @@ fn events_emit_redacts_a_credential_of_several_lines_line_by_line() {
         ("ONEMESSAGEBUS_E2E_PRIVATE_KEY", &*(key.join("\n") + "\n")),
         ("ONEMESSAGEBUS_E2E_SECRET", "first-half-0123"),
         ("ONEMESSAGEBUS_E2E_TOKEN", "half-0123-second"),
+        // Itself of CRLF lines, one of them blank and one short.
+        (
+            "ONEMESSAGEBUS_E2E_CREDENTIAL",
+            "crlf-line-one\r\n\r\ncd==\r\ncrlf-line-two\r\n",
+        ),
     ];
     let added = |lines: &[&str]| {
         lines
@@ -724,6 +732,7 @@ fn events_emit_redacts_a_credential_of_several_lines_line_by_line() {
             "whole": format!("before\n{}\nafter", key.join("\n")),
             "crlf": format!("{}\r\n", key.join("\r\n")),
             "overlapping": "x first-half-0123-second y",
+            "crlf value": "before\r\ncrlf-line-one\r\n\r\ncd==\r\ncrlf-line-two\r\nafter",
         }),
         &env,
     );
@@ -740,6 +749,7 @@ fn events_emit_redacts_a_credential_of_several_lines_line_by_line() {
             "whole": format!("before\n{r}\n{r}\n{r}\n{r}\n{r}\nafter"),
             "crlf": format!("{r}\r\n{r}\r\n  {r}\r\nab==\r\n{r}\r\n"),
             "overlapping": format!("x {r} y"),
+            "crlf value": format!("before\r\n{r}\r\n\r\n{r}\r\n{r}\r\nafter"),
         })
     );
 }
@@ -753,6 +763,12 @@ fn events_emit_leaves_ordinary_names_and_still_redacts_whole_words() {
         "digest": "highs_0123456789abcdef0123456789abcdef01234567.png",
         "test name": "fn checks_ghs_identifiers_everywhere()",
         "caps": "SLOVAKIAN CZECHOSLOVAKIA_HISTORY",
+        "long without a digit": "highs_AndLowsOfEveryMonthInTheYear SLOVAKIANCZECHOSLOVAKIANBORDER",
+        "not hex": r"\xg1ghp_abcdefghijklmnop",
+        "not unicode": r"\uzz0aghp_abcdefghijklmnop",
+        "not octal": r"\089ghp_abcdefghijklmnop",
+        "not percent": "%zzghp_abcdefghijklmnop",
+        "not a colour": "[12xmghp_abcdefghijklmnop",
         "prose": "a ghp_ token, \"ghs_\", (AKIA) and =ghp_short stay",
         "pattern": r"\bghp_[A-Za-z0-9]{36}\b",
         "path": r"C:\new\highs_and_lows",
