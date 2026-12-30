@@ -103,10 +103,30 @@ Redaction happens before an envelope leaves the producing library. A `Redactor`
 replaces two kinds of value with `[redacted]`: every value this process's
 environment carries under a credential-shaped name — one containing `TOKEN`,
 `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL`, `APIKEY`, `API_KEY` or
-`PRIVATE_KEY` — and every word carrying a credential prefix (`ghp_`, `gho_`,
+`PRIVATE_KEY` — and every token carrying a credential prefix (`ghp_`, `gho_`,
 `ghs_`, `ghu_`, `ghr_`, `github_pat_`, `AKIA`) with a token's worth of
 characters after it. An emitter redacts with `Redactor::from_env()` unless given
 another; the redaction walks every string in the payload, however nested.
+
+Where a credential stands does not matter:
+
+- **A prefixed token** is found at the start of a word, after any mark — the `+`
+  or `-` of a diff line, `=`, `:`, a quote, a bracket, a slash — and after an
+  escape: `\n` and its kind as two characters of JSON text, `%3D` in a URL, a
+  terminal colour. What stands before it stays. At the start of a word the token
+  is the whole word less its closing punctuation; elsewhere it is the letters,
+  digits and `_`, `.` and `-` that follow the prefix, less any `.` or `-` at the
+  end.
+- **A prefix run into a name** is not a token: `highs_and_lows` and
+  `check_ghs_identifiers` come through as they are. An underscore counts as part
+  of a name. The exception is a prefix followed by 16 or more unbroken letters
+  and digits with a capital and a digit among them, which is a token anywhere.
+- **A value of several lines**, such as a private key, is replaced whole and also
+  line by line, so it is found with a mark or an indent before each line. A value
+  or a line shorter than 8 bytes is not looked for on its own.
+
+A replacement never adds or removes a line break: a value of several lines
+becomes one `[redacted]` per line.
 
 ## The registry
 

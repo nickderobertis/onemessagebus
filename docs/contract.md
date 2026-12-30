@@ -84,7 +84,13 @@ reads over it:
   library**: a `Redactor` with the credential-word table (`TOKEN`, `SECRET`,
   `PASSWORD`, `PASSWD`, `CREDENTIAL`, `APIKEY`, `API_KEY`, `PRIVATE_KEY`), the
   credential-prefix table (`ghp_`, `gho_`, `ghs_`, `ghu_`, `ghr_`,
-  `github_pat_`, `AKIA`) and the replacement `[redacted]`.
+  `github_pat_`, `AKIA`) and the replacement `[redacted]`. A credential is
+  found **wherever it stands in a text**: a prefixed token at the start of a
+  word, after any mark (`+`, `-`, `=`, `:`, a quote) and after an escape such as
+  the two characters `\n`, with what stands before it kept; a credential value
+  of several lines also line by line, each line of at least the minimum length a
+  value has. A prefix inside an ordinary name, `highs_and_lows`, is not a token.
+  A replacement never adds or removes a line break.
 - Type names a consumer imports: `onemessagebus::{Envelope, Labels, Source,
   Kind, ArtifactRef, Vocabulary, Open, Emitter, Reader, Merge, bound_text,
   bound_payload, bound_detail, Redactor, MAX_PAYLOAD_TEXT_BYTES,

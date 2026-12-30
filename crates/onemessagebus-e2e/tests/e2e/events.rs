@@ -612,6 +612,174 @@ fn events_emit_redacts_credential_shaped_values_before_writing() {
     assert_eq!(envelope["payload"]["plain"], json!("nothing to see"));
 }
 
+/// `payload` sent through `events emit` under `env`: the payload that was
+/// written, and everything the file and stdout hold, for what must be in neither.
+fn emitted_payload(payload: &Value, env: &[(&str, &str)]) -> (Value, String) {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let emitted = emit_in(
+        dir.path(),
+        &["--kind", "push", "--stream", "s"],
+        Some(&payload.to_string()),
+        env,
+    );
+    assert_eq!(emitted.code, 0, "{}", emitted.stderr);
+    let raw = std::fs::read_to_string(dir.path().join("stream.ndjson")).expect("the file");
+    let written = lines_of(dir.path())[0]["payload"].clone();
+    (written, raw + &emitted.stdout)
+}
+
+/// A token of each prefix, wherever in a text it begins: only the token goes,
+/// and every line and what stands around it stays.
+#[test]
+fn events_emit_redacts_a_prefixed_token_wherever_it_begins() {
+    let text_holding = |token: &str| {
+        [
+            "@@ -1,2 +1,2 @@".to_owned(),
+            format!("+{token}"),
+            format!("-{token}"),
+            format!("+GITHUB_TOKEN={token} # rotate"),
+            format!(r#"+  "token": "{token}", "next": 1"#),
+            format!("+  token: '{token}';"),
+            format!("key:{token}"),
+            format!("({token}), [{token}]. <{token}>"),
+            format!(r#"{{"log":"one\n{token}\ntwo\t{token}\u000a{token}\\n{token}"}}"#),
+            format!(r"\x0a{token} \012{token}"),
+            format!("git clone https://x:{token}@example.test/o/r.git now"),
+            format!("GET https://example.test/a?t={token}&next=%2F%3D{token}&z=1"),
+            format!("\u{1b}[32m{token}\u{1b}[0m"),
+            format!("clé{token}"),
+            String::new(),
+            "+unchanged".to_owned(),
+        ]
+        .join("\r\n")
+    };
+    let tokens: Vec<String> = CREDENTIAL_PREFIXES
+        .iter()
+        .map(|prefix| format!("{prefix}abcdefghijklmnop"))
+        .collect();
+    let payload: serde_json::Map<String, Value> = CREDENTIAL_PREFIXES
+        .iter()
+        .zip(&tokens)
+        .map(|(prefix, token)| (format!("after {prefix}"), json!(text_holding(token))))
+        .collect();
+    let (written, everywhere) = emitted_payload(&Value::Object(payload), &[]);
+    for (prefix, token) in CREDENTIAL_PREFIXES.iter().zip(&tokens) {
+        assert!(!everywhere.contains(token.as_str()), "{token} leaked");
+        assert_eq!(
+            written[format!("after {prefix}")],
+            json!(text_holding(REDACTED))
+        );
+    }
+
+    // A token of a host's own shape is one even run into a name, and one whose
+    // parts are joined by dots and dashes goes whole.
+    let random = "A1b2C3d4E5f6G7h8J9k0";
+    let (written, everywhere) = emitted_payload(
+        &json!({
+            "glued": format!("backup_ghp_{random}/x and idAKIA{}", random.to_uppercase()),
+            "dotted": format!("auth=ghs_12_{random}.{random}-{random}."),
+        }),
+        &[],
+    );
+    assert!(!everywhere.contains(random), "{everywhere}");
+    assert_eq!(
+        written,
+        json!({
+            "glued": format!("backup_{REDACTED}/x and id{REDACTED}"),
+            "dotted": format!("auth={REDACTED}."),
+        })
+    );
+}
+
+/// A value of several lines, whole and as a diff writes it: line for line, no
+/// line break added or removed. A line too short to be a secret goes only with
+/// the whole value.
+#[test]
+fn events_emit_redacts_a_credential_of_several_lines_line_by_line() {
+    let key = [
+        "-----BEGIN INVENTED KEY-----",
+        "bm90IGEga2V5LCBqdXN0IGEgdGVzdA",
+        "  c2Vjb25kIGxpbmUgb2YgaXQ",
+        "ab==",
+        "-----END INVENTED KEY-----",
+    ];
+    // The second value lies over the end of the first: neither hides the other.
+    let env = [
+        ("ONEMESSAGEBUS_E2E_PRIVATE_KEY", &*(key.join("\n") + "\n")),
+        ("ONEMESSAGEBUS_E2E_SECRET", "first-half-0123"),
+        ("ONEMESSAGEBUS_E2E_TOKEN", "half-0123-second"),
+    ];
+    let added = |lines: &[&str]| {
+        lines
+            .iter()
+            .map(|line| format!("+{line}\n"))
+            .collect::<String>()
+    };
+    let (written, everywhere) = emitted_payload(
+        &json!({
+            "diff": format!("@@ -0,0 +1,6 @@\n{} context\n", added(&key)),
+            "whole": format!("before\n{}\nafter", key.join("\n")),
+            "crlf": format!("{}\r\n", key.join("\r\n")),
+            "overlapping": "x first-half-0123-second y",
+        }),
+        &env,
+    );
+    for line in key.iter().filter(|line| line.len() >= 8) {
+        assert!(!everywhere.contains(line.trim()), "{line} leaked");
+    }
+    let r = REDACTED;
+    assert_eq!(
+        written,
+        json!({
+            "diff": format!(
+                "@@ -0,0 +1,6 @@\n+{r}\n+{r}\n+  {r}\n+ab==\n+{r}\n context\n"
+            ),
+            "whole": format!("before\n{r}\n{r}\n{r}\n{r}\n{r}\nafter"),
+            "crlf": format!("{r}\r\n{r}\r\n  {r}\r\nab==\r\n{r}\r\n"),
+            "overlapping": format!("x {r} y"),
+        })
+    );
+}
+
+/// What only looks like a credential comes through as it was, and every shape
+/// the start-of-a-word rule replaces is replaced to the same extent.
+#[test]
+fn events_emit_leaves_ordinary_names_and_still_redacts_whole_words() {
+    let ordinary = json!({
+        "names": "highs_and_lows weighs_everything_twice +highs_and_lows=laughs_out_loud",
+        "digest": "highs_0123456789abcdef0123456789abcdef01234567.png",
+        "test name": "fn checks_ghs_identifiers_everywhere()",
+        "caps": "SLOVAKIAN CZECHOSLOVAKIA_HISTORY",
+        "prose": "a ghp_ token, \"ghs_\", (AKIA) and =ghp_short stay",
+        "pattern": r"\bghp_[A-Za-z0-9]{36}\b",
+        "path": r"C:\new\highs_and_lows",
+        "short": "TOKEN_ENABLED=yes",
+    });
+    let (written, _) = emitted_payload(&ordinary, &[("ONEMESSAGEBUS_E2E_TOKEN", "yes")]);
+    assert_eq!(written, ordinary);
+
+    let (written, _) = emitted_payload(
+        &json!({
+            "start": "ghp_abcdefgh",
+            "spaced": "a\tghp_abcdefgh  gho_abcdefgh\nb",
+            "punctuated": "ghp_abcdefgh\"',;) end",
+            "marks inside": "see ghp_abc/def+gh!ij, end",
+            "full stop": "it is AKIAabcdefgh. End",
+        }),
+        &[],
+    );
+    assert_eq!(
+        written,
+        json!({
+            "start": REDACTED,
+            "spaced": format!("a\t{REDACTED}  {REDACTED}\nb"),
+            "punctuated": format!("{REDACTED}\"',;) end"),
+            "marks inside": format!("see {REDACTED}, end"),
+            "full stop": format!("it is {REDACTED} End"),
+        })
+    );
+}
+
 /// Several processes appending to one file at once leave `seq` exactly
 /// `1..=n`, no duplicate and no gap, every line an envelope: three writers,
 /// each a thread that spawns the binary forty times in a row, so at any moment
