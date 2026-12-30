@@ -647,6 +647,7 @@ fn events_emit_redacts_a_prefixed_token_wherever_it_begins() {
             format!("git clone https://x:{token}@example.test/o/r.git now"),
             format!("GET https://example.test/a?t={token}&next=%2F%3D{token}&z=1"),
             format!("\u{1b}[32m{token}\u{1b}[0m"),
+            format!("\u{1b}[01;31m\u{1b}[K{token}\u{1b}[m\u{1b}[K"),
             format!("clé{token}"),
             String::new(),
             "+unchanged".to_owned(),
@@ -678,6 +679,7 @@ fn events_emit_redacts_a_prefixed_token_wherever_it_begins() {
         &json!({
             "glued": format!("backup_ghp_{random}/x and idAKIA{}", random.to_uppercase()),
             "dotted": format!("auth=ghs_12_{random}.{random}-{random}."),
+            "glued after an id": format!("backup_ghs_12_{random}.{random}/x"),
         }),
         &[],
     );
@@ -687,6 +689,7 @@ fn events_emit_redacts_a_prefixed_token_wherever_it_begins() {
         json!({
             "glued": format!("backup_{REDACTED}/x and id{REDACTED}"),
             "dotted": format!("auth={REDACTED}."),
+            "glued after an id": format!("backup_{REDACTED}/x"),
         })
     );
 }

@@ -120,7 +120,8 @@ Where a credential stands does not matter:
 - **A prefix run into a name** is not a token: `highs_and_lows` and
   `check_ghs_identifiers` come through as they are. An underscore counts as part
   of a name. The exception is a prefix followed by 16 or more unbroken letters
-  and digits with a capital and a digit among them, which is a token anywhere.
+  and digits with a capital and a digit among them, which is a token anywhere; a
+  number and an underscore may stand between the two, as in `ghs_12_`.
 - **A value of several lines**, such as a private key, is replaced whole and also
   line by line, so it is found with a mark or an indent before each line. A value
   or a line shorter than 8 bytes is not looked for on its own.

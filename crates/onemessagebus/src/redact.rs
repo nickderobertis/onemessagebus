@@ -231,8 +231,13 @@ fn token_tail(text: &str) -> &str {
 }
 
 /// Whether `tail` is random enough to be a token's even where its prefix is run
-/// into a name: `highs_and_lows` is not, nor is `highs_` before a hex digest.
+/// into a name: `highs_and_lows` is not, nor is `highs_` before a hex digest. A
+/// host may put a number and an underscore before the random part.
 fn is_unmistakable(tail: &str) -> bool {
+    let tail = tail
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .strip_prefix('_')
+        .unwrap_or(tail);
     let end = tail
         .find(|c: char| !c.is_ascii_alphanumeric())
         .unwrap_or(tail.len());
@@ -250,7 +255,7 @@ fn follows_a_mark(before: &str) -> bool {
 
 /// Whether `before` ends in an escape that is spelled with letters or digits: a
 /// backslash one (`\n`, `\x0a`, `\u000a`, `\012`), a percent one (`%3D`), or a
-/// terminal colour (`[32m`).
+/// terminal colour (`[32m`, and the `[K` that `grep` puts after one).
 fn ends_in_escape(before: &str) -> bool {
     let bytes = before.as_bytes();
     let code_after = |mark: &[u8], digits: usize, is_digit: fn(&u8) -> bool| {
@@ -261,7 +266,7 @@ fn ends_in_escape(before: &str) -> bool {
             .is_some_and(|(head, code)| head.ends_with(mark) && code.iter().all(is_digit))
     };
     let colour = || {
-        before.strip_suffix('m').is_some_and(|codes| {
+        before.strip_suffix(['m', 'K']).is_some_and(|codes| {
             codes
                 .trim_end_matches(|c: char| c.is_ascii_digit() || c == ';')
                 .ends_with('[')
