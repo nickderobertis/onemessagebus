@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.3](https://github.com/nickderobertis/onemessagebus/compare/v0.11.2...v0.11.3) - 2026-12-31
+
+### Fixed
+
+- *(redact)* find a credential wherever it stands in a text ([#234](https://github.com/nickderobertis/onemessagebus/pull/234))
+
 ## [0.11.2](https://github.com/nickderobertis/onemessagebus/compare/v0.11.1...v0.11.2) - 2026-11-25
 
 ### Performance
